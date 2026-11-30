@@ -1,0 +1,14 @@
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: backend-security-002
+  namespace: quotes
+  labels:
+    app.kubernetes.io/part-of: quotes-api
+spec:
+  default:
+    securityPolicy: armor002
+  targetRef:
+    group: ""
+    kind: Service
+    name: nginx

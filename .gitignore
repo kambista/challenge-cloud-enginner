@@ -7,7 +7,7 @@ npm-debug.log*
 
 # Terraform
 .terraform/
-.terraform.lock.hcl
+!.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfvars
@@ -17,6 +17,7 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
+*.tfplan
 
 # Kubernetes
 kubeconfig
@@ -40,7 +41,7 @@ Thumbs.db
 .idea/
 *.swp
 
-# Interno de Kambista — nunca commitear
+# Internal evaluation material — do not commit
 EVALUACION.md
 RUBRICA*.md
 rubrica*.md

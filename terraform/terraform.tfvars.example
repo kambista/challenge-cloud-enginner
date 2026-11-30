@@ -1,0 +1,37 @@
+# Copy to terraform.tfvars only after CIDR approval.
+# Never commit terraform.tfvars.
+
+project_id = "manlab01"
+region     = "us-central1"
+
+network_name    = "vpc002"
+subnetwork_name = "subnet002"
+router_name     = "router002"
+nat_name        = "nat002"
+
+# These ranges do not overlap the inventoried vpc001 ranges or its PSA range.
+# Confirm corporate, VPN, Interconnect and future peering routes before apply.
+primary_ipv4_cidr  = "10.40.0.0/20"
+pods_ipv4_cidr     = "10.48.0.0/18"
+services_ipv4_cidr = "10.44.0.0/20"
+
+cluster_name = "gke002"
+
+# Dedicated GKE control-plane /28. Confirm against all connected networks.
+master_ipv4_cidr = "172.16.0.0/28"
+
+# MongoDB Atlas Cluster01 — GCP CENTRAL_US / us-central1.
+# Service attachment URI supplied for the Atlas PSC endpoint.
+# Confirm in Atlas that PSC port mapping is enabled for this endpoint.
+psc_service_attachment = "projects/p-mqfn0qumkvd4sdrlmpoxea2i/regions/us-central1/serviceAttachments/sa-us-central1-6b0c715847499b6d2a7394f4"
+
+# Cloud Monitoring alert recipient. Verify the channel after the first apply.
+notification_email = "REPLACE_WITH_ALERT_EMAIL"
+
+# Cluster deletion protection defaults to true. Do not disable for normal use.
+cluster_deletion_protection = true
+
+# Optional project-scoped budget. Keep disabled until billing currency is confirmed.
+enable_project_budget = false
+# When enabling: set billing_account_id and billing_currency_code.
+# monthly_budget_amount_units = "450" only when the billing currency is PEN.

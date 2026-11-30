@@ -1,0 +1,140 @@
+name: Build and deploy quotes-api
+
+on:
+  push:
+    branches:
+      - feature/kambista-platform
+    paths:
+      - "app/**"
+      - "k8s/**"
+      - ".github/workflows/deploy.yml"
+      - "terraform/**"
+      - "docs/**"
+      - "README.md"
+      - "scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: quotes-api-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: manlab01
+  REGION: us-central1
+  CLUSTER_NAME: gke002
+  AR_REPOSITORY: registry002
+  IMAGE_NAME: quotes-api
+  WIF_PROVIDER: projects/471625809498/locations/global/workloadIdentityPools/wif-pool002/providers/wif-provider002
+  WIF_SERVICE_ACCOUNT: sa-deployer002@manlab01.iam.gserviceaccount.com
+
+jobs:
+  build-and-deploy:
+    name: Validate, build and optionally deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform format check
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Terraform validate
+        run: terraform -chdir=terraform validate
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate application syntax
+        run: node --check app/src/index.js
+
+      - name: Validate evidence script
+        run: bash -n scripts/collect-evidence.sh
+
+      - name: Build container image locally
+        run: docker build --tag quotes-api:ci ./app
+
+      - name: Explain deployment gate
+        if: ${{ vars.DEPLOY_ENABLED != 'true' }}
+        run: |
+          echo "Build validation completed."
+          echo "Cloud deployment is intentionally disabled."
+          echo "Set the repository variable DEPLOY_ENABLED=true only after GCP infrastructure, WIF, Artifact Registry, Secret Manager and GKE are ready."
+
+      - name: Validate deployment configuration
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          test -n "$PUBLIC_URL" || { echo "PUBLIC_URL must be configured before enabling deployment."; exit 1; }
+
+      - name: Authenticate to Google Cloud using Workload Identity Federation
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud and GKE auth plugin
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          install_components: gke-gcloud-auth-plugin
+
+      - name: Configure Docker authentication
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Set up Docker Buildx
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image to Artifact Registry
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPOSITORY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.AR_REPOSITORY }}/${{ env.IMAGE_NAME }}:latest
+
+      - name: Get GKE credentials
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$REGION" --project "$PROJECT_ID"
+
+      - name: Apply Kubernetes manifests
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          sed -i -E "s#newTag: .*#newTag: sha-${GITHUB_SHA}#" k8s/base/kustomization.yaml
+          kubectl apply -k k8s/base
+          kubectl get gcpbackendpolicy backend-security-002 -n quotes
+
+      - name: Wait for rollouts
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        run: |
+          kubectl rollout status deployment/quotes-api -n quotes --timeout=300s
+          kubectl rollout status deployment/nginx -n quotes --timeout=300s
+
+      - name: Public HTTPS smoke test
+        if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: |
+          curl --fail --show-error --retry 30 --retry-all-errors --retry-delay 20 "$PUBLIC_URL/health"
+          curl --fail --show-error --retry 12 --retry-all-errors --retry-delay 10 "$PUBLIC_URL/quotes"
